@@ -1,0 +1,159 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>SuonandoEvent — Disponibilità</title>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;margin:20px}
+    .hidden{display:none}
+    .ok{color:green}
+    .no{color:red}
+    input,button{padding:8px;margin:6px 0}
+    .user{border-bottom:1px solid #ddd;padding:8px 0}
+  </style>
+</head>
+<body>
+  <h1>SuonandoEvent — Disponibilità</h1>
+
+  <div id="auth-area">
+    <h2>Login</h2>
+    <input id="login-email" placeholder="Email" /><br/>
+    <input id="login-password" type="password" placeholder="Password" /><br/>
+    <button id="btn-login">Accedi</button>
+    <hr/>
+    <h3>Registrazione (serve codice invito)</h3>
+    <input id="reg-name" placeholder="Nome" /><br/>
+    <input id="reg-email" placeholder="Email" /><br/>
+    <input id="reg-password" type="password" placeholder="Password" /><br/>
+    <input id="reg-invite" placeholder="Codice invito" /><br/>
+    <button id="btn-register">Registrati</button>
+    <div id="auth-msg"></div>
+  </div>
+
+  <div id="app-area" class="hidden">
+    <div>Connesso come <strong id="me-name"></strong> (<span id="me-email"></span>) <button id="btn-logout">Logout</button></div>
+    <h2>Imposta disponibilità</h2>
+    <input type="date" id="avail-date" /><br/>
+    <label><input type="radio" name="avail" value="1" checked/> Disponibile</label>
+    <label><input type="radio" name="avail" value="0" /> Non disponibile</label><br/>
+    <button id="btn-set-avail">Salva disponibilità</button>
+    <div id="set-msg"></div>
+
+    <h2>La tua disponibilità</h2>
+    <div id="my-list"></div>
+
+    <hr/>
+    <h2>Verifica disponibilità membri</h2>
+    <input type="date" id="query-date" />
+    <button id="btn-query">Cerca</button>
+    <div id="results"></div>
+  </div>
+
+<script>
+const API_BASE = ''; // same origin - served by backend
+
+function setToken(t){ localStorage.setItem('token', t); }
+function getToken(){ return localStorage.getItem('token'); }
+function authHeaders(){ const t=getToken(); return t?{'Authorization':'Bearer '+t}:{}} 
+
+async function api(path, opts={}){
+  const headers = opts.headers || {};
+  Object.assign(headers, {'Content-Type':'application/json'}, authHeaders());
+  const res = await fetch('/api'+path, {...opts, headers});
+  if (res.status===401){ logout(); throw new Error('Unauthorized'); }
+  return res.json();
+}
+
+document.getElementById('btn-register').onclick = async ()=>{
+  const name=document.getElementById('reg-name').value;
+  const email=document.getElementById('reg-email').value;
+  const password=document.getElementById('reg-password').value;
+  const invite=document.getElementById('reg-invite').value;
+  try{
+    const r = await fetch('/api/register', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({name,email,password,inviteCode:invite})});
+    const j = await r.json();
+    if (r.ok){ setToken(j.token); showApp(j.user); } else { document.getElementById('auth-msg').innerText = j.error || 'Errore'; }
+  }catch(e){ document.getElementById('auth-msg').innerText = 'Errore di rete'; }
+};
+
+document.getElementById('btn-login').onclick = async ()=>{
+  const email=document.getElementById('login-email').value;
+  const password=document.getElementById('login-password').value;
+  try{
+    const r = await fetch('/api/login', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email,password})});
+    const j = await r.json();
+    if (r.ok){ setToken(j.token); showApp(j.user); } else { document.getElementById('auth-msg').innerText = j.error || 'Errore'; }
+  }catch(e){ document.getElementById('auth-msg').innerText = 'Errore di rete'; }
+};
+
+function showApp(user){
+  document.getElementById('auth-area').classList.add('hidden');
+  document.getElementById('app-area').classList.remove('hidden');
+  document.getElementById('me-name').innerText = user.name;
+  document.getElementById('me-email').innerText = user.email;
+  loadMyAvailability();
+}
+
+document.getElementById('btn-logout').onclick = ()=>{ logout(); };
+
+function logout(){ localStorage.removeItem('token'); document.getElementById('auth-area').classList.remove('hidden'); document.getElementById('app-area').classList.add('hidden'); }
+
+document.getElementById('btn-set-avail').onclick = async ()=>{
+  const date=document.getElementById('avail-date').value;
+  const avail = document.querySelector('input[name="avail"]:checked').value === '1';
+  if(!date){ document.getElementById('set-msg').innerText='Seleziona una data'; return; }
+  try{
+    const j = await api('/availability', {method:'POST', body: JSON.stringify({date, available: avail})});
+    document.getElementById('set-msg').innerText = j.success? 'Disponibilità salvata' : 'Errore';
+    loadMyAvailability();
+  }catch(e){ document.getElementById('set-msg').innerText = 'Errore'; }
+};
+
+async function loadMyAvailability(){
+  try{
+    const arr = await api('/my-availability');
+    const el = document.getElementById('my-list');
+    el.innerHTML = '';
+    arr.forEach(a=>{
+      const d = document.createElement('div');
+      d.className = 'user';
+      d.innerText = a.date + ' — ' + (a.available ? 'Disponibile' : 'Non disponibile');
+      el.appendChild(d);
+    });
+  }catch(e){ /* ignore */ }
+}
+
+document.getElementById('btn-query').onclick = async ()=>{
+  const date = document.getElementById('query-date').value;
+  if(!date) return;
+  const res = await api('/availability?date='+encodeURIComponent(date));
+  const el = document.getElementById('results');
+  el.innerHTML = '';
+  res.forEach(r=>{
+    const d = document.createElement('div');
+    d.className = 'user';
+    d.innerHTML = '<strong>'+r.name+'</strong> — ' + (r.available? '<span class="ok">Disponibile</span>' : '<span class="no">Non disponibile</span>');
+    el.appendChild(d);
+  });
+};
+
+// keep logged in if token exists - try to decode user from token quickly
+(function init(){
+  const t = getToken();
+  if(!t) return;
+  // try fetch /api/my-availability to confirm token and get name via error? Better: call login-check via /api/availability?date=today etc.
+  fetch('/api/my-availability', {headers: {'Authorization':'Bearer '+t}}).then(r=>r.json()).then(j=>{
+    // if unauthorized, do nothing
+    if (j && !j.error) {
+      // we need user info - extract from token
+      try {
+        const payload = JSON.parse(atob(t.split('.')[1]));
+        showApp({name: payload.name, email: payload.email});
+      } catch(e){}
+    }
+  }).catch(()=>{});
+})();
+</script>
+</body>
+</html>
